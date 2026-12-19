@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<!-- Sign-in page for connecting Claude to the to-do list (Supabase OAuth consent screen).
+     Published at https://alexryanjones.github.io/todo-connect/ from the public repo of the same name;
+     the source of truth is ~/Projects/organization/todo/connect/index.html. The key below is the
+     project's publishable key, which is meant to be public: without signing in it can't read anything. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Connect Claude to your to-do list</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1d1d1f; --muted: #6e6e73; --bg: #f5f5f7; --card: #fff; --accent: #0a66d8; --line: #d2d2d7; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #f5f5f7; --muted: #a1a1a6; --bg: #000; --card: #1c1c1e; --accent: #3b8cff; --line: #3a3a3c; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--fg);
+         font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 24px; }
+  main { width: 100%; max-width: 380px; background: var(--card); border-radius: 16px; padding: 28px; box-shadow: 0 1px 3px rgb(0 0 0 / .08); }
+  h1 { font-size: 20px; margin: 0 0 8px; }
+  p { margin: 0 0 16px; color: var(--muted); }
+  p.strong { color: var(--fg); }
+  input { width: 100%; font: inherit; padding: 11px 12px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--fg); margin-bottom: 12px; }
+  button { width: 100%; font: inherit; font-weight: 600; padding: 11px; border: 0; border-radius: 10px; cursor: pointer; background: var(--accent); color: #fff; }
+  button.secondary { background: transparent; color: var(--fg); border: 1px solid var(--line); margin-top: 10px; font-weight: 500; }
+  button:disabled { opacity: .5; cursor: default; }
+  ul { margin: 0 0 20px; padding-left: 20px; }
+  .small { font-size: 13px; margin: 16px 0 0; }
+  a { color: var(--accent); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <section id="loading"><p>Loading…</p></section>
+
+  <section id="nothing" hidden>
+    <h1>To-do list</h1>
+    <p>This page is only used when connecting Claude to your to-do list. Start from the connector in Claude.</p>
+  </section>
+
+  <section id="signin" hidden>
+    <h1>Sign in to your to-do list</h1>
+    <p>Enter your email and we'll send you a sign-in link. Open it on this device.</p>
+    <form id="signin-form">
+      <input id="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+      <button id="send">Email me a link</button>
+    </form>
+  </section>
+
+  <section id="sent" hidden>
+    <h1>Check your email</h1>
+    <p>Open the link we just sent you on this device. You'll come back here to finish connecting.</p>
+  </section>
+
+  <section id="consent" hidden>
+    <h1>Allow <span id="client"></span>?</h1>
+    <p class="strong">It will be able to:</p>
+    <ul>
+      <li>see your to-dos</li>
+      <li>add to-dos</li>
+      <li>tick them off, or reopen them</li>
+    </ul>
+    <button id="allow">Allow</button>
+    <button id="deny" class="secondary">Don't allow</button>
+    <p class="small">Signed in as <span id="who"></span>. <a href="#" id="switch">Not you?</a></p>
+  </section>
+
+  <section id="done" hidden>
+    <h1 id="done-title"></h1>
+    <p>You can close this page if it doesn't close by itself.</p>
+  </section>
+
+  <section id="problem" hidden>
+    <h1>Something went wrong</h1>
+    <p id="problem-text"></p>
+    <p class="small">Start again from the connector in Claude.</p>
+  </section>
+</main>
+
+<script type="module">
+  import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+
+  const SUPABASE_URL = 'https://ziexzlstxxaopqiukjdg.supabase.co'
+  const PUBLISHABLE_KEY = 'sb_publishable_RIwt-qkn1rOT8jEG3AQIKA_WvvepJ5k'
+  // Implicit flow: the email link signs in even if it opens in another browser on this device.
+  const supabase = createClient(SUPABASE_URL, PUBLISHABLE_KEY, { auth: { flowType: 'implicit', persistSession: true, detectSessionInUrl: true } })
+
+  const $ = (id) => document.getElementById(id)
+  const show = (id) => { for (const s of document.querySelectorAll('main > section')) s.hidden = s.id !== id }
+  const problem = (msg) => { $('problem-text').textContent = msg; show('problem') }
+
+  const authorizationId = new URLSearchParams(location.search).get('authorization_id')
+  const here = location.origin + location.pathname + (authorizationId ? '?authorization_id=' + encodeURIComponent(authorizationId) : '')
+
+  async function start() {
+    if (!authorizationId) return show('nothing')
+    const { data: { session } } = await supabase.auth.getSession()
+    if (location.hash) history.replaceState(null, '', here) // drop the sign-in tokens from the address bar
+    if (!session) return show('signin')
+
+    const { data, error } = await supabase.auth.oauth.getAuthorizationDetails(authorizationId)
+    if (error) return problem(error.message)
+    if (data.redirect_url && !data.authorization_id) return location.replace(data.redirect_url) // already allowed before
+    $('client').textContent = data.client?.name || data.client?.client_name || 'this app'
+    $('who').textContent = session.user.email || 'you'
+    show('consent')
+  }
+
+  async function decide(allow) {
+    $('allow').disabled = $('deny').disabled = true
+    const call = allow ? supabase.auth.oauth.approveAuthorization : supabase.auth.oauth.denyAuthorization
+    const { data, error } = await call.call(supabase.auth.oauth, authorizationId)
+    if (error) return problem(error.message)
+    $('done-title').textContent = allow ? 'Connected' : 'Not connected'
+    show('done')
+    location.href = data.redirect_url
+  }
+
+  $('signin-form').addEventListener('submit', async (e) => {
+    e.preventDefault()
+    $('send').disabled = true
+    const { error } = await supabase.auth.signInWithOtp({
+      email: $('email').value.trim(),
+      options: { emailRedirectTo: here, shouldCreateUser: false },
+    })
+    $('send').disabled = false
+    if (error) return problem(error.message)
+    show('sent')
+  })
+  $('allow').addEventListener('click', () => decide(true))
+  $('deny').addEventListener('click', () => decide(false))
+  $('switch').addEventListener('click', async (e) => { e.preventDefault(); await supabase.auth.signOut(); show('signin') })
+
+  start().catch((e) => problem(e.message || String(e)))
+</script>
+</body>
+</html>
